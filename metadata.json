@@ -1,0 +1,6 @@
+{
+  "name": "Sage Model Chain Studio — Audit & Refactoring Workbench",
+  "description": "Interactive PyQt6 repository review, cross-modal VRAM coordinator, declarative tab registry, hardened persistence, and automated first-install CUDA setup generator for SageModelChainStudio.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
