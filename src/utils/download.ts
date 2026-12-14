@@ -4,6 +4,14 @@ import {
   generatePyprojectToml,
   generateLauncherScript,
 } from '../data/setupGenerator';
+import {
+  PortableExeConfig,
+  generatePortableLauncherPy,
+  generateBuildPortableExeBat,
+  generateGithubActionExeWorkflow,
+  generateFixFlashingTerminalsHotfixPy,
+  generateRootLaunchSageBat,
+} from '../data/portableExeGenerator';
 import { REFACTORED_MODULES } from '../data/auditAndDiffs';
 
 export function downloadTextFile(filename: string, content: string): void {
@@ -18,7 +26,10 @@ export function downloadTextFile(filename: string, content: string): void {
   URL.revokeObjectURL(url);
 }
 
-export function generateSelfExtractingBundle(cfg: SetupConfig): string {
+export function generateSelfExtractingBundle(
+  cfg: SetupConfig,
+  exeCfg?: PortableExeConfig
+): string {
   const setupPy = generateSetupPythonScript(cfg);
   const pyprojectToml = generatePyprojectToml(cfg);
   const launcher = generateLauncherScript(cfg);
@@ -28,7 +39,30 @@ export function generateSelfExtractingBundle(cfg: SetupConfig): string {
   const persistenceMod = REFACTORED_MODULES.find((m) => m.id === 'mod-persistence')?.refactoredCode || '';
   const tabsMod = REFACTORED_MODULES.find((m) => m.id === 'mod-tabs')?.refactoredCode || '';
 
+  const effectiveExeCfg: PortableExeConfig = exeCfg || {
+    exeName: 'SageStudioPortable.exe',
+    portableFolderName: 'SageStudio_Portable',
+    pythonVersion: '3.11.9',
+    cudaTier: 'auto_detect',
+    bundlePortableFfmpeg: true,
+    bundlePortableNodeForRea: false,
+    embedRepoSnapshot: 'github_zip',
+    portableDataDir: true,
+    includeFeaturePacks: cfg.selectedPacks,
+  };
+
+  const hotfixPy = generateFixFlashingTerminalsHotfixPy(effectiveExeCfg);
+  const rootLaunchBat = generateRootLaunchSageBat(effectiveExeCfg);
+  const portableLauncherPy = generatePortableLauncherPy(effectiveExeCfg);
+  const buildExeBat = generateBuildPortableExeBat(effectiveExeCfg);
+  const githubExeWorkflow = generateGithubActionExeWorkflow(effectiveExeCfg);
+
   const filesPayload: Record<string, string> = {
+    'fix_flashing_terminals.py': hotfixPy,
+    'Launch_Sage_Studio.bat': rootLaunchBat,
+    'portable_launcher.py': portableLauncherPy,
+    'build_portable_exe.bat': buildExeBat,
+    '.github/workflows/build-portable-exe.yml': githubExeWorkflow,
     'setup_sage_studio.py': setupPy,
     'pyproject.toml': pyprojectToml,
     [launcherName]: launcher,
@@ -41,17 +75,20 @@ export function generateSelfExtractingBundle(cfg: SetupConfig): string {
 
   return `#!/usr/bin/env python3
 """
-Sage Model Chain Studio — All-in-One Refactoring & First-Install Bundle Unpacker
-Place this file in the root of your cloned SageModelChainStudio repository and run:
+Sage Model Chain Studio — All-in-One Refactoring, Silent Hotfix & Portable .EXE Unpacker
+Place this file in the root of your repository (or next to your SageStudio_Portable folder) and run:
     python apply_sage_improvements.py
 
 It will:
-  1. Back up any existing files to *.pre_refactor.bak
-  2. Write setup_sage_studio.py, pyproject.toml, and ${launcherName}
-  3. Install sage_studio/vram_manager.py, sage_studio/persistence.py, and sage_studio/tab_registry.py
+  1. Unpack fix_flashing_terminals.py and Launch_Sage_Studio.bat
+  2. Automatically run fix_flashing_terminals.py if a "${effectiveExeCfg.portableFolderName}" folder is found!
+  3. Write portable_launcher.py (with CREATE_NO_WINDOW guard) and build_portable_exe.bat
+  4. Install sage_studio/vram_manager.py, sage_studio/persistence.py, and sage_studio/tab_registry.py
 """
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 BUNDLE_FILES = json.loads(r'''${jsonPayload}''')
@@ -70,8 +107,12 @@ def main() -> None:
         target.write_text(content, encoding="utf-8")
         print(f"  [WRITE]  {rel_path} ({len(content)} bytes)")
 
-    print("\\nAll refactored modules written! Next step for first-time setup:")
-    print("  python setup_sage_studio.py")
+    print("\\nRunning fix_flashing_terminals.py to patch any existing portable installation...")
+    subprocess.run([sys.executable, str(root / "fix_flashing_terminals.py")])
+
+    print("\\nAll files unpacked!")
+    print("  • To launch your existing portable install silently, double-click:  Launch_Sage_Studio.bat")
+    print("  • To rebuild dist\\\\${effectiveExeCfg.exeName} with the silent fix, run:    build_portable_exe.bat")
 
 
 if __name__ == "__main__":

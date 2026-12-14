@@ -87,8 +87,8 @@ export const FEATURE_PACKS: FeaturePack[] = [
     id: 'voice_tts',
     name: 'Local Voice Synthesis (Kokoro-82M)',
     tabLabel: 'Voice Tab',
-    description: 'Enables low-latency Kokoro-82M neural TTS and automatic final-step chain speech readout.',
-    packages: ['kokoro>=0.3.1', 'sounddevice>=0.4.7', 'scipy>=1.13.0'],
+    description: 'Enables low-latency Kokoro-82M neural TTS with preshed==3.0.13 Cython ssize_t overflow pin.',
+    packages: ['kokoro>=0.3.1', 'preshed==3.0.13', 'sounddevice>=0.4.7', 'scipy>=1.13.0'],
     estimatedDiskGb: 0.6,
     vramPeakMib: 650,
     defaultEnabled: true,
@@ -145,7 +145,7 @@ export function generateSetupPythonScript(cfg: SetupConfig): string {
     extraPackages.push('"faster-whisper>=1.0.3"', '"soundfile>=0.12.1"', '"numpy>=1.26.0"');
   }
   if (hasVoice) {
-    extraPackages.push('"kokoro>=0.3.1"', '"sounddevice>=0.4.7"', '"scipy>=1.13.0"');
+    extraPackages.push('"kokoro>=0.3.1"', '"preshed==3.0.13"', '"sounddevice>=0.4.7"', '"scipy>=1.13.0"');
   }
   if (hasMusic) {
     extraPackages.push('"demucs>=4.0.1"');

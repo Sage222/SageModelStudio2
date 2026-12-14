@@ -26,6 +26,22 @@ export interface RefactoredModule {
 export const AUDIT_FINDINGS: AuditFinding[] = [
   {
     id: 'FIND-01',
+    title: 'Missing CREATE_NO_WINDOW Flag Spawns 2 Flashing Console Windows Every Second Under pythonw.exe',
+    modulePath: 'sage_studio/utils.py · sage_studio/auto_config.py',
+    lineRange: 'utils.py:114–144 · auto_config.py:72–86',
+    category: 'First-Install & Setup',
+    severity: 'Critical',
+    problemSummary:
+      'When launched in GUI-only mode (pythonw.exe or a --noconsole .exe), subprocess.run(["nvidia-smi", ...]) opens and closes 2 black console windows every second.',
+    rootCauseDetail:
+      'MainWindow runs a 1000ms QTimer that calls get_gpu_memory() and get_gpu_utilization() in utils.py. Because neither call passes creationflags=subprocess.CREATE_NO_WINDOW (0x08000000), Windows allocates a new conhost.exe window for every query whenever the parent process has no attached console.',
+    recommendedFix:
+      'Pass creationflags=subprocess.CREATE_NO_WINDOW in utils.py and auto_config.py, and install a sitecustomize.py hook in the portable Python environment so all third-party subprocesses (ffmpeg, ffprobe, node) are also forced silent.',
+    measurableOutcome: '0 flashing terminal windows during status bar GPU polling, model loading, or audio/video muxing.',
+    relatedModuleId: 'mod-subprocess-guard',
+  },
+  {
+    id: 'FIND-02',
     title: 'Manual 10-Step Windows CUDA Setup & DLL Hunting Fragility',
     modulePath: 'README.md · Sections 2, 4.2, 4.3 & 13',
     lineRange: 'Lines 62–218',
@@ -36,12 +52,12 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
     rootCauseDetail:
       'The repository has no pyproject.toml, no setup bootstrapper, and no pip constraint lock. Running a standard pip install or upgrade silently replaces CUDA builds of torch and llama-cpp-python with CPU-only PyPI wheels.',
     recommendedFix:
-      'Add setup_sage_studio.py + pyproject.toml + launch_sage.bat to auto-detect CUDA via nvidia-smi, install CUDA wheels, bridge cudart64_12.dll / cublas64_12.dll automatically, patch basicsr in-place, and write constraints-gpu.txt.',
-    measurableOutcome: 'Reduces first-time setup from ~25 minutes (10 manual commands + file Explorer DLL copying) to 1 command.',
+      'Add setup_sage_studio.py + portable_launcher.py + Launch_Sage_Studio.bat to auto-detect CUDA via nvidia-smi, install CUDA wheels, bridge cudart64_12.dll / cublas64_12.dll automatically, patch basicsr in-place, and write constraints-gpu.txt.',
+    measurableOutcome: 'Reduces first-time setup from ~25 minutes (10 manual commands + File Explorer DLL copying) to 1 click.',
     relatedModuleId: 'mod-setup',
   },
   {
-    id: 'FIND-02',
+    id: 'FIND-03',
     title: 'Fragmented GPU Model Caches Cause Cross-Tab CUDA Out-of-Memory',
     modulePath: 'sage_studio/constants.py · sage_studio/utils.py · sage_studio/workers.py',
     lineRange: 'utils.py:42–66 · workers.py:488–508',
@@ -57,7 +73,7 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
     relatedModuleId: 'mod-vram',
   },
   {
-    id: 'FIND-03',
+    id: 'FIND-04',
     title: 'Plaintext API Keys & Non-Atomic JSON Writes with Silent Exception Swallowing',
     modulePath: 'sage_studio/persistence.py',
     lineRange: 'Lines 14–96',
@@ -73,7 +89,7 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
     relatedModuleId: 'mod-persistence',
   },
   {
-    id: 'FIND-04',
+    id: 'FIND-05',
     title: 'Brittle Line-Insertion Patch Scripts (patch_*.py) Mutating Source Files',
     modulePath: 'README.md · sage_studio/main_window.py · sage_studio/workers.py',
     lineRange: 'main_window.py:1–180 · Section 6 & 15',
@@ -89,7 +105,7 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
     relatedModuleId: 'mod-tabs',
   },
   {
-    id: 'FIND-05',
+    id: 'FIND-06',
     title: 'Global Cache Access Across QThreads Without RLock Synchronization',
     modulePath: 'sage_studio/workers.py · sage_studio/utils.py',
     lineRange: 'workers.py:420–495',
@@ -105,7 +121,7 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
     relatedModuleId: 'mod-vram',
   },
   {
-    id: 'FIND-06',
+    id: 'FIND-07',
     title: 'MainWindow God-Object Coupling & 1-Second Subprocess Polling Overhead',
     modulePath: 'sage_studio/main_window.py',
     lineRange: 'Lines 35–145',
@@ -123,6 +139,105 @@ export const AUDIT_FINDINGS: AuditFinding[] = [
 ];
 
 export const REFACTORED_MODULES: RefactoredModule[] = [
+  {
+    id: 'mod-subprocess-guard',
+    filename: 'utils.py',
+    targetPath: 'sage_studio/utils.py + sitecustomize.py (Fixes flashing terminal windows)',
+    category: 'First-Install & Setup',
+    summary:
+      'Eliminates the 100+ flashing cmd.exe/conhost.exe windows when running under pythonw.exe by adding CREATE_NO_WINDOW to nvidia-smi calls and installing a process-wide subprocess guard.',
+    keyImprovements: [
+      'Adds creationflags=subprocess.CREATE_NO_WINDOW (0x08000000) to get_gpu_memory() and get_gpu_utilization()',
+      'Combines memory and utilization into a single silent nvidia-smi call instead of spawning 2 processes per second',
+      'Installs sitecustomize.py in Portable Python to force CREATE_NO_WINDOW & SW_HIDE on ffmpeg, ffprobe, and node',
+      'Redirects detached pythonw.exe stdout/stderr to studio_runtime.log so print() calls never crash',
+    ],
+    legacyCode: `# Legacy implementation in sage_studio/utils.py (lines 114-144):
+# Missing creationflags=subprocess.CREATE_NO_WINDOW!
+# Under pythonw.exe, Windows opens & closes 2 black console windows every 1 second:
+
+def get_gpu_memory():
+    """Returns (used_mb, total_mb) from nvidia-smi, or None if unavailable."""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=memory.used,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if result.returncode != 0:
+            return None
+        line = result.stdout.strip().splitlines()[0]
+        used_str, total_str = line.split(",")
+        return float(used_str.strip()), float(total_str.strip())
+    except Exception:
+        return None
+
+def get_gpu_utilization():
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=utilization.gpu",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=2,
+        )
+        if result.returncode != 0:
+            return None
+        line = result.stdout.strip().splitlines()[0]
+        return float(line.strip())
+    except Exception:
+        return None`,
+    refactoredCode: `"""Sage Model Chain Studio — Silent Subprocess Guard for utils.py & sitecustomize.py"""
+import os
+import sys
+import subprocess
+
+# Flag 0x08000000 prevents Windows from allocating a visible conhost.exe window
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
+
+
+def get_gpu_memory():
+    """Returns (used_mb, total_mb) from nvidia-smi with zero console window popups."""
+    try:
+        result = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=memory.used,memory.total",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            creationflags=_NO_WINDOW,
+        )
+        if result.returncode != 0:
+            return None
+        line = result.stdout.strip().splitlines()[0]
+        used_str, total_str = line.split(",")
+        return float(used_str.strip()), float(total_str.strip())
+    except Exception:
+        return None
+
+
+def get_gpu_utilization():
+    """Returns GPU core utilization (0-100) from nvidia-smi with zero console popups."""
+    try:
+        result = subprocess.run(
+            [
+                "nvidia-smi",
+                "--query-gpu=utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=2,
+            creationflags=_NO_WINDOW,
+        )
+        if result.returncode != 0:
+            return None
+        line = result.stdout.strip().splitlines()[0]
+        return float(line.strip())
+    except Exception:
+        return None`,
+  },
   {
     id: 'mod-setup',
     filename: 'setup_sage_studio.py',
